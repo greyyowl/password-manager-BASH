@@ -1,0 +1,187 @@
+// VaultGuard Database Schema
+// Uses Prisma ORM with PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User account information
+model User {
+  id                   String    @id @default(uuid())
+  email                String    @unique
+  emailHash            String    @unique // For privacy-preserving lookups
+  masterPasswordHash   String    // Argon2 hash for authentication
+  passwordSalt         String    // Salt used for key derivation
+  subscriptionTier     String    @default("free")
+  twoFactorEnabled     Boolean   @default(false)
+  twoFactorSecret      String?   // Encrypted TOTP secret
+  emailVerified        Boolean   @default(false)
+  emailVerificationToken String?
+  passwordResetToken   String?
+  passwordResetExpires DateTime?
+  failedLoginAttempts  Int       @default(0)
+  lockedUntil          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  lastLogin            DateTime?
+
+  // Relations
+  vault               Vault?
+  sessions            Session[]
+  auditLogs           AuditLog[]
+  sharedByMe          SharedItem[]  @relation("SharedBy")
+  sharedWithMe        SharedItem[]  @relation("SharedWith")
+  emergencyContacts   EmergencyContact[] @relation("EmergencyOwner")
+  emergencyAccessTo   EmergencyContact[] @relation("EmergencyContact")
+  settings            UserSettings?
+
+  @@map("users")
+}
+
+// User preferences and settings
+model UserSettings {
+  id                    String   @id @default(uuid())
+  userId                String   @unique
+  theme                 String   @default("system")
+  language              String   @default("en")
+  autoLockTimeout       Int      @default(15) // minutes
+  clipboardTimeout      Int      @default(30) // seconds
+  showPasswordStrength  Boolean  @default(true)
+  defaultPasswordLength Int      @default(16)
+  securityAlerts        Boolean  @default(true)
+  breachAlerts          Boolean  @default(true)
+  weeklyReport          Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+// Encrypted vault storage
+model Vault {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  encryptedData      String   @db.Text // Entire vault encrypted as a blob
+  vaultSalt          String   // Salt for vault encryption
+  verificationPayload String  // Encrypted payload to verify master password
+  version            Int      @default(1)
+  lastModified       DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("vaults")
+}
+
+// Individual vault items (for server-side operations like sharing)
+model VaultItem {
+  id              String   @id @default(uuid())
+  vaultId         String
+  encryptedData   String   @db.Text // Individual item encrypted
+  itemType        String   // password, card, identity, note, bank
+  itemHash        String   // Hash of item for deduplication/sync
+  version         Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  shares SharedItem[]
+
+  @@index([vaultId])
+  @@map("vault_items")
+}
+
+// Shared items between users
+model SharedItem {
+  id          String    @id @default(uuid())
+  itemId      String
+  sharedById  String
+  sharedWithId String
+  permissions String    @default("view") // view, edit, full
+  encryptedKey String   // Key encrypted for recipient
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  item       VaultItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  sharedBy   User      @relation("SharedBy", fields: [sharedById], references: [id], onDelete: Cascade)
+  sharedWith User      @relation("SharedWith", fields: [sharedWithId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, sharedWithId])
+  @@map("shared_items")
+}
+
+// Active sessions
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  refreshToken String   @unique
+  deviceInfo   Json     // browser, OS, etc.
+  ipAddress    String
+  lastActivity DateTime @default(now())
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// Audit logging
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String
+  action     String   // login, create, update, delete, share, etc.
+  itemId     String?
+  itemType   String?
+  details    Json?
+  ipAddress  String
+  deviceInfo Json?
+  timestamp  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([timestamp])
+  @@map("audit_logs")
+}
+
+// Emergency access contacts
+model EmergencyContact {
+  id            String    @id @default(uuid())
+  ownerId       String
+  contactId     String
+  status        String    @default("pending") // pending, accepted, rejected
+  waitingPeriod Int       @default(7) // days
+  accessLevel   String    @default("view") // view, full
+  requestedAt   DateTime?
+  grantedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  owner   User @relation("EmergencyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  contact User @relation("EmergencyContact", fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, contactId])
+  @@map("emergency_contacts")
+}
+
+// Breach monitoring cache
+model BreachCache {
+  id          String   @id @default(uuid())
+  hashPrefix  String   @unique // First 5 chars of SHA-1 hash
+  data        String   @db.Text // Cached response from HIBP
+  fetchedAt   DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([hashPrefix])
+  @@map("breach_cache")
+}

@@ -1,0 +1,39 @@
+/* VaultGuard Content Script Styles */
+
+/* Ensure our elements are always on top */
+#vaultguard-dialog,
+#vaultguard-notification {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif !important;
+}
+
+/* Animation for notification */
+#vaultguard-notification > div {
+  animation: vaultguard-slide-in 0.3s ease-out;
+}
+
+@keyframes vaultguard-slide-in {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Animation for dialog */
+#vaultguard-dialog > div:first-child {
+  animation: vaultguard-scale-in 0.2s ease-out;
+}
+
+@keyframes vaultguard-scale-in {
+  from {
+    transform: translate(-50%, -50%) scale(0.95);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
